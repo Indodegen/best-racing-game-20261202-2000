@@ -43,6 +43,23 @@ export const BOOST = {
 /** Rubber-banding: how much an AI's target speed bends toward the player's progress. */
 export const RUBBER = { perUnit: 0.045, max: 55 };
 
+/** Points per finishing place in the 2-race championship (F1-style). */
+export const CHAMP_POINTS = [25, 18, 15, 12, 10, 8, 6, 4];
+
+/** How many races make the championship. */
+export const CHAMP_RACES = 2;
+
+/**
+ * The three cars the player can pick on the menu. The multipliers are real:
+ * they scale the player's top speed, acceleration and grip in physics.js.
+ * TOP / ACC / GRIP are the 0–100 bars the menu draws.
+ */
+export const PLAYER_CARS = [
+  { name: 'COMET S', desc: 'Balanced — quick off the line, steady in corners', color: '#ff7a1a', top: 82, acc: 84, grip: 82, topMul: 1.0, accMul: 1.0, gripMul: 1.0 },
+  { name: 'FALCON GT', desc: 'Top speed — fastest on the straights, loose rear', color: '#2f6fed', top: 96, acc: 74, grip: 68, topMul: 1.08, accMul: 0.92, gripMul: 0.94 },
+  { name: 'BADGER X', desc: 'Grip — sticks to the road, owns the hairpins', color: '#06d6a0', top: 70, acc: 88, grip: 97, topMul: 0.95, accMul: 1.05, gripMul: 1.12 },
+];
+
 /** The eight cars on the grid. The player is entry 0. */
 export const CARS = [
   { name: 'YOU', color: '#ff7a1a', stripe: '#ffffff', roof: '#b34d00', spoiler: true },

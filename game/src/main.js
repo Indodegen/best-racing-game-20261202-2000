@@ -7,8 +7,8 @@
 // stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 
-import { BEST_KEY, STEP } from './config.js';
-import { createRace, playerCar, resetRace, stepRace } from './physics.js';
+import { BEST_KEY, CHAMP_RACES, STEP } from './config.js';
+import { createRace, playerCar, resetRace, startNextRace, stepRace } from './physics.js';
 import { ACTION_CONFIRM, ACTION_PAUSE, ACTION_RESTART, createInput } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { drawScreen } from './hud.js';
@@ -46,6 +46,7 @@ function saveBest(value) {
 }
 
 function runShot(name) {
+  race.menu = { track: 0, car: 0 };
   const scene = stageShot(name, race);
   let painted = 0;
   function paint() {
@@ -67,16 +68,35 @@ function runGame() {
   let best = readBest();
   let accumulator = 0;
   let last = performance.now();
+  // Menu picks: 1/2 selects the track, left/right cycles the car.
+  const menu = { track: 0, car: 0 };
+  race.menu = menu;
+  window.addEventListener('keydown', (event) => {
+    if (screen !== SCREEN_TITLE) return;
+    if (event.code === 'Digit1') menu.track = 0;
+    else if (event.code === 'Digit2') menu.track = 1;
+    else if (event.code === 'ArrowLeft') menu.car = (menu.car + 2) % 3;
+    else if (event.code === 'ArrowRight') menu.car = (menu.car + 1) % 3;
+  });
 
   function announce(message) {
     status.textContent = message;
   }
 
   function startRace() {
-    resetRace(race);
+    resetRace(race, { trackIndex: menu.track, carIndex: menu.car, champ: { race: 1, points: {} } });
+    race.menu = menu;
     accumulator = 0;
     screen = SCREEN_PLAY;
     announce('Sunset GP. Three laps, eight cars. Go!');
+  }
+
+  function advanceRace() {
+    startNextRace(race);
+    race.menu = menu;
+    accumulator = 0;
+    screen = SCREEN_PLAY;
+    announce(`Race ${race.champ.race} — ${race.trackDef.name}. Go!`);
   }
 
   function endRace() {
@@ -93,8 +113,12 @@ function runGame() {
     const actions = input.takeActions();
     if (actions & ACTION_RESTART && (screen === SCREEN_PLAY || screen === SCREEN_OVER || screen === SCREEN_PAUSED)) {
       startRace();
-    } else if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) {
+    } else if (actions & ACTION_CONFIRM && screen === SCREEN_TITLE) {
       startRace();
+    } else if (actions & ACTION_CONFIRM && screen === SCREEN_OVER) {
+      // Confirm on the results screen: next championship race, or restart.
+      if (race.champ.race < CHAMP_RACES) advanceRace();
+      else startRace();
     } else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
       screen = SCREEN_PAUSED;
       announce('Paused.');

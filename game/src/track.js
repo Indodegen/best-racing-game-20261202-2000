@@ -6,11 +6,36 @@
 
 import { TRACK_HALF } from './config.js';
 
-/** Control points of the loop, clockwise, start/finish on the bottom straight. */
-export const CONTROL_POINTS = [
+/** Control points of the Coastal Loop, clockwise, start/finish on the bottom straight. */
+export const COASTAL_POINTS = [
   [1200, 1430], [1750, 1380], [2150, 1220], [2320, 950], [2280, 650],
   [2080, 420], [1720, 300], [1300, 290], [980, 330], [760, 480],
   [640, 700], [600, 950], [480, 1150], [350, 1250], [700, 1400],
+];
+
+/**
+ * Control points of Ember Ridge: a tighter, twistier inland loop — an
+ * S-section through the middle, a switchback pair on the east side and a
+ * long downhill run back to the start straight. Same world bounds so the
+ * scenery, minimap and camera all work unchanged.
+ */
+export const RIDGE_POINTS = [
+  [1150, 1430], [1650, 1450], [2050, 1330], [2280, 1120], [2220, 860],
+  [1980, 760], [1760, 880], [1620, 620], [1780, 380], [1420, 290],
+  [1060, 330], [860, 560], [980, 800], [720, 980], [520, 1180],
+  [700, 1400],
+];
+
+/** The two drivable circuits. `corners`/`lengthKm` are filled in by buildTrack. */
+export const TRACKS = [
+  {
+    id: 'coastal', name: 'COASTAL LOOP', sub: 'Golden-hour coast · bridge + hill climb',
+    difficulty: 'Medium', points: COASTAL_POINTS, lengthKm: null, corners: null,
+  },
+  {
+    id: 'ridge', name: 'EMBER RIDGE', sub: 'Tight inland loop · S-curves + switchbacks',
+    difficulty: 'Hard', points: RIDGE_POINTS, lengthKm: null, corners: null,
+  },
 ];
 
 /** Samples per spline segment. */
@@ -35,8 +60,8 @@ function catmullRom(p0, p1, p2, p3, t) {
 }
 
 /** Build the dense centreline: points, tangents, cumulative length, curvature. */
-export function buildTrack() {
-  const pts = CONTROL_POINTS;
+export function buildTrack(points) {
+  const pts = points ?? COASTAL_POINTS;
   const n = pts.length;
   const samples = [];
   for (let i = 0; i < n; i += 1) {
@@ -72,6 +97,24 @@ export function buildTrack() {
     if (cross < 0) curvature[i] = -curvature[i];
   }
   return { samples, tangent, cum, curvature, length, count };
+}
+
+/** A track definition with its computed length and corner count filled in. */
+export function trackDef(index) {
+  const def = TRACKS[index] ?? TRACKS[0];
+  const track = buildTrack(def.points);
+  let corners = 0;
+  for (let i = 0; i < track.count; i += 8) {
+    if (Math.abs(track.curvature[i]) > 0.0009) corners += 1;
+  }
+  return { ...def, track, lengthKm: (track.length / 1000).toFixed(1), corners };
+}
+
+// Fill the menu's length/corner figures once, from the real centrelines.
+for (let i = 0; i < TRACKS.length; i += 1) {
+  const d = trackDef(i);
+  TRACKS[i].lengthKm = d.lengthKm;
+  TRACKS[i].corners = d.corners;
 }
 
 /** Distance along the track of sample `index` (wraps to [0, length)). */

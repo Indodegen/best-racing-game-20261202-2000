@@ -2,8 +2,8 @@
 // bumps, drift/boost, particles, and the countdown. One fixed-step update per
 // car; the AI steers through ai.js, the player through input.js.
 
-import { BOOST, CAR, CARS, FIELD_SIZE, LAPS, STEP, TRACK_HALF } from './config.js';
-import { buildScenery, buildTrack, CHECKPOINTS, nearestOnTrack, pointAt } from './track.js';
+import { BOOST, CAR, CARS, CHAMP_POINTS, FIELD_SIZE, LAPS, PLAYER_CARS, STEP, TRACK_HALF } from './config.js';
+import { buildScenery, CHECKPOINTS, nearestOnTrack, pointAt, trackDef } from './track.js';
 import { computeAiControl } from './ai.js';
 
 /** Small deterministic RNG (mulberry32) so a seed replays the same race. */
@@ -47,15 +47,26 @@ function gridPose(track, slot) {
   };
 }
 
-/** A fresh race state for `seed`. */
-export function createRace(seed) {
+/**
+ * A fresh race state for `seed`.
+ * opts: { trackIndex (0 Coastal Loop, 1 Ember Ridge), carIndex (0–2 player
+ * car), champ (shared championship object, carried across races) }.
+ */
+export function createRace(seed, opts = {}) {
   const rng = createRandom(seed);
-  const track = buildTrack();
+  const def = trackDef(opts.trackIndex ?? 0);
+  const track = def.track;
   const scenery = buildScenery(track, rng);
-  const cars = CARS.slice(0, FIELD_SIZE).map((def, i) => {
+  const playerPick = PLAYER_CARS[opts.carIndex ?? 0] ?? PLAYER_CARS[0];
+  const cars = CARS.slice(0, FIELD_SIZE).map((carDef, i) => {
     const pose = gridPose(track, i);
+    const picked = i === 0 ? playerPick : null;
     return {
-      ...def,
+      ...carDef,
+      color: picked ? picked.color : carDef.color,
+      topMul: picked ? picked.topMul : 1,
+      accMul: picked ? picked.accMul : 1,
+      gripMul: picked ? picked.gripMul : 1,
       isPlayer: i === 0,
       x: pose.x,
       y: pose.y,
@@ -65,6 +76,7 @@ export function createRace(seed) {
       drifting: false,
       boosting: false,
       boost: i === 0 ? 40 : 0,
+      tyre: 100,
       offTrack: false,
       scraping: false,
       s: pose.s,
@@ -85,6 +97,12 @@ export function createRace(seed) {
     seed,
     rng,
     track,
+    trackDef: { id: def.id, name: def.name, sub: def.sub, difficulty: def.difficulty, lengthKm: def.lengthKm, corners: def.corners },
+    trackIndex: opts.trackIndex ?? 0,
+    carIndex: opts.carIndex ?? 0,
+    playerCarName: playerPick.name,
+    champ: opts.champ ?? { race: 1, points: {} },
+    pointsAwarded: false,
     scenery,
     cars,
     time: 0,
@@ -101,8 +119,20 @@ export function createRace(seed) {
 }
 
 /** Put every car back on the grid and reset the clock. */
-export function resetRace(race) {
-  const fresh = createRace(race.seed);
+export function resetRace(race, opts = {}) {
+  const fresh = createRace(race.seed, {
+    trackIndex: opts.trackIndex ?? race.trackIndex ?? 0,
+    carIndex: opts.carIndex ?? race.carIndex ?? 0,
+    champ: opts.champ ?? race.champ,
+  });
+  for (const key of Object.keys(fresh)) race[key] = fresh[key];
+}
+
+/** Advance the championship to the next race (next track, points carried). */
+export function startNextRace(race) {
+  const champ = race.champ;
+  champ.race += 1;
+  const fresh = createRace(race.seed, { trackIndex: race.trackIndex + 1, carIndex: race.carIndex, champ });
   for (const key of Object.keys(fresh)) race[key] = fresh[key];
 }
 
@@ -127,10 +157,11 @@ function updateParticles(race, dt) {
 /** One car's fixed step. `control` is { throttle, steer, drift, boost }. */
 function stepCar(race, car, control, dt) {
   const track = race.track;
-  const grip = control.drift && car.speed > 170 ? CAR.driftGrip : CAR.grip;
-  void grip;
-  const maxSpeed = CAR.maxSpeed * (control.boost && car.boost > 0 ? BOOST.multiplier : 1);
-  if (control.throttle > 0) car.speed += CAR.accel * control.throttle * dt;
+  // Tyres: worn rubber grips less. Drifting and off-track running wear them.
+  const tyreFactor = 0.86 + 0.14 * ((car.tyre ?? 100) / 100);
+  const gripFactor = Math.max(0.8, Math.min(1.15, (car.gripMul ?? 1) * tyreFactor));
+  const maxSpeed = CAR.maxSpeed * (car.topMul ?? 1) * (control.boost && car.boost > 0 ? BOOST.multiplier : 1);
+  if (control.throttle > 0) car.speed += CAR.accel * (car.accMul ?? 1) * tyreFactor * control.throttle * dt;
   else if (control.throttle < 0) car.speed += CAR.brake * control.throttle * dt;
   if (car.speed > maxSpeed) car.speed = Math.max(maxSpeed, car.speed - 900 * dt);
   if (car.speed < -CAR.reverseMax) car.speed = -CAR.reverseMax;
@@ -138,7 +169,7 @@ function stepCar(race, car, control, dt) {
 
   const speedFactor = clamp(Math.abs(car.speed) / CAR.maxSpeed, 0, 1);
   const steerAuthority = 1 - speedFactor * 0.55;
-  const turn = control.steer * CAR.steerRate * steerAuthority * (car.speed >= 0 ? 1 : -1);
+  const turn = control.steer * CAR.steerRate * steerAuthority * gripFactor * (car.speed >= 0 ? 1 : -1);
   const slip = control.drift && car.speed > 170 ? 0.45 : 1;
   car.angle += turn * dt * (0.55 + 0.45 * slip) * clamp(Math.abs(car.speed) / 120, 0.25, 1);
   if (control.drift && car.speed > 170) car.angle += control.steer * 0.9 * dt;
@@ -172,6 +203,11 @@ function stepCar(race, car, control, dt) {
       spawnParticle(race, car.x - Math.cos(car.angle) * 20, car.y - Math.sin(car.angle) * 20, (race.rng() - 0.5) * 60, (race.rng() - 0.5) * 60, 0.35, 3, '#ffd60a');
     }
   }
+
+  // Tyre wear: drift slides and off-track excursions eat the rubber.
+  if (car.drifting) car.tyre = Math.max(0, (car.tyre ?? 100) - 0.55 * dt);
+  else if (car.offTrack) car.tyre = Math.max(0, (car.tyre ?? 100) - 0.3 * dt);
+  else if (car.scraping) car.tyre = Math.max(0, (car.tyre ?? 100) - 0.12 * dt);
 
   // Boost meter: drift fills it, boost spends it.
   if (car.drifting) car.boost = Math.min(BOOST.max, car.boost + BOOST.driftGain * dt);
@@ -246,6 +282,14 @@ function updateLaps(race) {
     car.place = i + 1;
   });
   if (race.over && !race.winner) race.winner = ordered[0];
+  // Championship points, once, from the order when the player finishes.
+  if (race.over && !race.pointsAwarded) {
+    race.pointsAwarded = true;
+    ordered.forEach((car, i) => {
+      const pts = CHAMP_POINTS[i] ?? 0;
+      race.champ.points[car.name] = (race.champ.points[car.name] ?? 0) + pts;
+    });
+  }
 }
 
 /** Gentle car-to-car bumps: push overlapping cars apart, bleed a little speed. */
@@ -311,6 +355,21 @@ export function stepRace(race, playerControl) {
 /** Player car, for the HUD and camera. */
 export function playerCar(race) {
   return race.cars[0];
+}
+
+/**
+ * Live gaps: cars in place order with the gap to the leader in seconds
+ * (distance along the track divided by the car's own speed). The leader's
+ * gap is null. Used by the standings panel in the HUD.
+ */
+export function liveGaps(race) {
+  const ordered = [...race.cars].sort((a, b) => a.place - b.place);
+  const leader = ordered[0];
+  return ordered.map((car, i) => {
+    if (i === 0) return { car, gap: null };
+    const dist = Math.max(0, leader.totalProgress - car.totalProgress);
+    return { car, gap: dist / Math.max(240, Math.abs(car.speed)) };
+  });
 }
 
 /** km/h readout from world speed. */

@@ -6,8 +6,8 @@
 
 import { STEP } from './config.js';
 import { autopilotControl } from './ai.js';
-import { resetRace, stepRace } from './physics.js';
-import { SCREEN_OVER, SCREEN_PLAY } from './render.js';
+import { kmh, resetRace, stepRace } from './physics.js';
+import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 const SAMPLE = STEP;
 
@@ -51,22 +51,24 @@ function playForward(race, seconds) {
 
 function stageCover(race) {
   resetRace(race);
-  // On the grid, all three lamps lit, a breath before GO.
-  race.countdown = 0.6;
-  race.racing = false;
-  return { screen: SCREEN_PLAY, cameraScale: 1.05, best: 0 };
+  // The menu over the whole circuit: zoomed out so the full Coastal Loop
+  // reads at a glance, with both tracks and all three cars on show.
+  race.menu = { track: 0, car: 0 };
+  return { screen: SCREEN_TITLE, cameraScale: 0.5, cameraCenter: [1410, 870], best: 0 };
 }
 
 function stageRace(race) {
   resetRace(race);
-  // Mid-race pack: hunt the tightest frame in seconds 15–45 — player with a
-  // rival right ahead and one right behind, ideally mid-drift.
+  // Mid-race pack: hunt the tightest frame in seconds 30–75 (lap 2, so
+  // LAST/BEST are filled in) — player with a rival right ahead and one
+  // right behind, ideally mid-drift. Skip the start straight: the
+  // grandstands there clutter the frame.
   let bestSnap = null;
   let bestScore = -Infinity;
-  const steps = Math.round(45 / SAMPLE);
+  const steps = Math.round(75 / SAMPLE);
   for (let i = 0; i < steps; i += 1) {
     stepRace(race, autopilotControl(race));
-    if (i < Math.round(15 / SAMPLE) || i % 30 !== 0) continue;
+    if (i < Math.round(30 / SAMPLE) || i % 30 !== 0) continue;
     const player = race.cars[0];
     if (!race.racing || player.finished) continue;
     const gaps = race.cars
@@ -76,6 +78,9 @@ function stageRace(race) {
     let score = -(gaps[0] + gaps[1]);
     if (player.drifting) score += 120;
     if (player.place >= 2 && player.place <= 4) score += 60;
+    if (player.lap >= 2) score += 150;
+    score += kmh(player.speed) * 0.25;
+    if (player.s < 800) score -= 150;
     if (score > bestScore) {
       bestScore = score;
       bestSnap = snapshot(race);
